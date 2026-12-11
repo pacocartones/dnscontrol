@@ -149,7 +149,6 @@ func (s *SPFRecord) flatten(spec string, opts flattenOptions) *SPFRecord {
 				parts = parts[:n-1]
 			}
 			// the child's modifiers apply to the child only (RFC 7208 section 6.2)
-			parts = slices.DeleteFunc(slices.Clone(parts), func(p *SPFPart) bool { return p.IsModifier })
 			newRec.Parts = append(newRec.Parts, parts...)
 		}
 	}
