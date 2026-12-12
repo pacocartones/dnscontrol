@@ -1998,7 +1998,7 @@ function DMARC_BUILDER(value) {
             case "s":
                 break;
             default:
-                throw "Invalid DMARC SPF alignment policy";
+                throw "Invalid DMARC DKIM alignment policy";
         }
         record.push("aspf=" + value.alignmentSPF);
     }
