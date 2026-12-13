@@ -115,7 +115,7 @@ func zonefileSerial(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, line := range strings.Split(string(content), "\n") {
+	for line := range strings.SplitSeq(string(content), "\n") {
 		fields := strings.Fields(line)
 		for i, f := range fields {
 			if f == "SOA" && len(fields) > i+3 {
