@@ -3,7 +3,7 @@
 These flags are global. They affect all subcommands.
 
 ```text
-   --debug, -v        Enable detailed logging (default: false)
+   --debug            Enable detailed logging (default: false)
    --allow-fetch      Enable JS fetch(), dangerous on untrusted code! (default: false)
    --disableordering  Disables update reordering (default: false)
    --no-colors        Disable colors (default: false)
@@ -32,8 +32,8 @@ dnscontrol preview --no-colors
 
 {% endhint %}
 
-* `-debug`
-  * Enable debug output.  (The `-v` alias is the original name for this flag. That alias will go away eventually.)
+* `--debug`
+  * Enable debug output.
 
 * `--allow-fetch`
   * Enable the `fetch()` function in `dnsconfig.js` (or equivalent). It is disabled by default because it can be used for nefarious purposes. It is dangerous on untrusted code!  Enable it only if you trust all the people editing dnsconfig.js.
