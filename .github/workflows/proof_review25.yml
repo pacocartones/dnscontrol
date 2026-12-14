@@ -1,0 +1,50 @@
+name: "Proof: SPF modifier config"
+on:
+  push:
+    branches: ["pc/review25-spf"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {leg: main, ref: 405b238534c9e80c0b27a40beecf804145a7d735}
+          - {leg: head, ref: 5910ac316a77d3bfca9607bb71cfad6118d4c664}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.ref }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "stable"
+      - run: go build -o /tmp/dnscontrol . && git rev-parse HEAD
+      - name: configs
+        shell: bash
+        run: |
+          set +e
+          mkdir /tmp/p && cd /tmp/p
+          head='var DSP = NewDnsProvider("none"); var REG_NONE = NewRegistrar("none");'
+          printf '%s\n' "$head" 'D("example.com", REG_NONE, DnsProvider(DSP),
+            SPF_BUILDER({
+              label: "@",
+              parts: ["v=spf1", "mx", "ra=postmaster", "include:_spf.google.com", "-all"],
+              flatten: ["_spf.google.com"],
+            }),
+          );' > flatten.js
+          printf '%s\n' "$head" 'D("example.com", REG_NONE, DnsProvider(DSP),
+            SPF_BUILDER({ parts: ["v=spf1", "mx", "ra=postmaster", "-all"], overflow: "_spf%d" }),
+          );' > split.js
+          printf '%s\n' "$head" 'D("example.com", REG_NONE, DnsProvider(DSP),
+            SPF_BUILDER({ parts: ["v=spf1", "mx", "ra=postmaster", "-all"] }),
+            TXT("t", "v=spf1 mx ra=postmaster -all"),
+          );' > plain.js
+          for f in flatten split plain; do
+            echo "=== ${{ matrix.leg }} $f: check"
+            /tmp/dnscontrol check --config $f.js; echo "exit $?"
+            echo "=== ${{ matrix.leg }} $f: print-ir"
+            /tmp/dnscontrol print-ir --config $f.js 2>/dev/null | grep -o 'v=spf1[^"]*'
+          done
+          exit 0
