@@ -112,6 +112,22 @@ func TestFlattenTrailingAll(t *testing.T) {
 			input: "v=spf1 include:a.example.net -all",
 			want:  "v=spf1 -all",
 		},
+		{
+			// This is the record gmail.com publishes.
+			description: "redirect keeps the all of its target",
+			dnsres:      fakeResolver{"_spf.google.com": "v=spf1 ip4:74.125.0.0/16 ip4:192.178.47.0/24 ip4:192.179.92.0/22 ip4:209.85.128.0/17 ip6:2001:4860:4864::/56 ip6:2404:6800:4864::/56 ip6:2607:f8b0:4864::/56 ip6:2800:3f0:4864::/56 ip6:2a00:1450:4864::/56 ip6:2c0f:fb50:4864::/56 ~all"},
+			input:       "v=spf1 redirect=_spf.google.com",
+			want:        "v=spf1 ip4:74.125.0.0/16 ip4:192.178.47.0/24 ip4:192.179.92.0/22 ip4:209.85.128.0/17 ip6:2001:4860:4864::/56 ip6:2404:6800:4864::/56 ip6:2607:f8b0:4864::/56 ip6:2800:3f0:4864::/56 ip6:2a00:1450:4864::/56 ip6:2c0f:fb50:4864::/56 ~all",
+		},
+		{
+			description: "redirect to an include-only target does not gain an all",
+			dnsres: fakeResolver{
+				"a.example.net": "v=spf1 include:b.example.net",
+				"b.example.net": "v=spf1 ip4:1.2.3.4 -all",
+			},
+			input: "v=spf1 redirect=a.example.net",
+			want:  "v=spf1 ip4:1.2.3.4",
+		},
 	}
 
 	for _, test := range tests {
