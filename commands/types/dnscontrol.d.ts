@@ -4327,7 +4327,7 @@ declare function SOA(name: string, ns: string, mbox: string, refresh: number, re
  *
  * 3. DNSControl does not warn if the number of lookups exceeds 10. We hope to implement this some day.
  *
- * 4. The `redirect=` directive is only partially implemented.  We only handle the case where redirect is the last item in the SPF record. In which case, it is equivalent to `include:`, except that flattening it keeps the `all` of its target.
+ * 4. The `redirect=` directive is only partially implemented.  We only handle the case where redirect is the last item in the SPF record. In which case, it is equivalent to `include:`.
  *
  * ## Advanced Technique: Interactive SPF Debugger
  *
