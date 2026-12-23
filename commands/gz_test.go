@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/DNSControl/dnscontrol/v5/models"
 	"github.com/DNSControl/dnscontrol/v5/pkg/js"
+	"github.com/DNSControl/dnscontrol/v5/pkg/providers"
 	_ "github.com/DNSControl/dnscontrol/v5/pkg/providers/_all"
 	"github.com/google/go-cmp/cmp"
 )
@@ -50,6 +52,90 @@ func TestGetZonesWithoutCredentialType(t *testing.T) {
 	}
 	if !strings.Contains(string(got), `NewDnsProvider("bind", "BIND")`) || !strings.Contains(string(got), "DnsProvider(DSP_IMPORTED)") {
 		t.Fatalf("missing legacy fallback for credentials without TYPE:\n%s", got)
+	}
+}
+
+const getZonesTestType = "TEST_GET_ZONES"
+
+// getZonesTestProvider has a zone with one record, with the metadata of the test.
+type getZonesTestProvider struct {
+	syntaxTestProvider
+}
+
+var getZonesTestMetadata map[string]string
+
+func init() {
+	providers.Register[*getZonesTestProvider](getZonesTestType, providers.Definition{FriendlyName: "Get-zones test"})
+}
+
+func (*getZonesTestProvider) Initialize(map[string]string, json.RawMessage, *providers.CreateOptions) error {
+	return nil
+}
+
+func (*getZonesTestProvider) GetZoneRecords(dc *models.DomainConfig) (models.Records, error) {
+	rc, err := dc.NewRecordConfig("www", 300, "A", "192.0.2.1")
+	if err != nil {
+		return nil, err
+	}
+	rc.Metadata = getZonesTestMetadata
+	return models.Records{rc}, nil
+}
+
+// The generated file must be valid JavaScript, with the comments and tags in it.
+func TestGetZonesCloudflareCommentsAndTags(t *testing.T) {
+	credsFile := t.TempDir() + "/creds.json"
+	if err := os.WriteFile(credsFile, []byte(`{"account":{"TYPE":"`+getZonesTestType+`"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { getZonesTestMetadata = nil })
+
+	for _, tt := range []struct {
+		name       string
+		recordMeta map[string]string
+		domainMeta []string
+	}{
+		{"comment", map[string]string{"cloudflare_comment": "web server"}, []string{"cloudflare_manage_comments"}},
+		{"tags", map[string]string{"cloudflare_tags": "env:prod,team:web"}, []string{"cloudflare_manage_tags"}},
+		{"both", map[string]string{"cloudflare_comment": "web server", "cloudflare_tags": "env:prod,team:web"}, []string{"cloudflare_manage_comments", "cloudflare_manage_tags"}},
+	} {
+		for _, format := range []string{"js", "djs"} {
+			t.Run(tt.name+"/"+format, func(t *testing.T) {
+				getZonesTestMetadata = tt.recordMeta
+				outputFile := t.TempDir() + "/zone.js"
+				if err := GetZone(GetZoneArgs{
+					ZoneNames:    []string{"example.com"},
+					OutputFormat: format,
+					OutputFile:   outputFile,
+					CredName:     "account",
+					CredsFile:    credsFile,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				script, err := os.ReadFile(outputFile)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				conf, err := js.ExecuteJavascriptString(script, false, nil)
+				if err != nil {
+					t.Fatalf("generated file does not parse: %v\n%s", err, script)
+				}
+				domain := conf.Domains[0]
+				for _, key := range tt.domainMeta {
+					if domain.Metadata[key] != "true" {
+						t.Errorf("domain metadata %s = %q, want \"true\"", key, domain.Metadata[key])
+					}
+				}
+				if len(domain.Records) != 1 {
+					t.Fatalf("got %d records, want 1:\n%s", len(domain.Records), script)
+				}
+				for key, want := range tt.recordMeta {
+					if got := domain.Records[0].Metadata[key]; got != want {
+						t.Errorf("record metadata %s = %q, want %q", key, got, want)
+					}
+				}
+			})
+		}
 	}
 }
 
