@@ -143,9 +143,11 @@ func (s *SPFRecord) flatten(spec string, opts flattenOptions) *SPFRecord {
 		} else {
 			// flatten child recursively
 			flattenedChild := p.IncludeRecord.flatten(spec, opts)
-			// include their parts (skipping final all term)
+			// include their parts (skipping the final all term of an include).
+			// A redirect hands the whole result to its target, so the
+			// target's all applies here too (RFC 7208 Section 6.1).
 			parts := flattenedChild.Parts
-			if n := len(parts); n > 0 && isAllMechanism(parts[n-1].Text) {
+			if n := len(parts); n > 0 && !isRedirectModifier(p.Text) && isAllMechanism(parts[n-1].Text) {
 				parts = parts[:n-1]
 			}
 			newRec.Parts = append(newRec.Parts, parts...)
@@ -164,8 +166,7 @@ func (s *SPFRecord) dropIgnoredRedirects() {
 		return
 	}
 	s.Parts = slices.DeleteFunc(s.Parts, func(p *SPFPart) bool {
-		name, _, ok := strings.Cut(trimQualifier(p.Text), "=")
-		return ok && strings.EqualFold(name, "redirect")
+		return isRedirectModifier(p.Text)
 	})
 }
 
@@ -176,6 +177,11 @@ func trimQualifier(text string) string {
 		return text[1:]
 	}
 	return text
+}
+
+func isRedirectModifier(text string) bool {
+	name, _, ok := strings.Cut(trimQualifier(text), "=")
+	return ok && strings.EqualFold(name, "redirect")
 }
 
 func isAllMechanism(text string) bool {
