@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - "tlim_testpr"
+  workflow_dispatch:
   pull_request:
 
 concurrency:
