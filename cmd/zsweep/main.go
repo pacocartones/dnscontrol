@@ -16,7 +16,7 @@ func main() {
 		if !d.Kind.Has(providers.KindDNS) {
 			continue
 		}
-		e := map[string]string{"TYPE": d.Name}
+		e := map[string]string{"TYPE": d.TypeName}
 		for _, f := range d.CredFields {
 			v := "x"
 			switch {
@@ -34,8 +34,8 @@ func main() {
 			e[f.Key] = v
 		}
 		b, _ := json.Marshal(map[string]any{"p": e})
-		_ = os.MkdirAll(os.Args[2]+"/"+d.Name, 0o755)
-		_ = os.WriteFile(os.Args[2]+"/"+d.Name+"/creds.json", b, 0o644)
-		fmt.Println(d.Name)
+		_ = os.MkdirAll(os.Args[2]+"/"+d.TypeName, 0o755)
+		_ = os.WriteFile(os.Args[2]+"/"+d.TypeName+"/creds.json", b, 0o644)
+		fmt.Println(d.TypeName)
 	}
 }
