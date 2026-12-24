@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path"
+	"slices"
 	"testing"
 
 	"github.com/DNSControl/dnscontrol/v5/models"
@@ -158,5 +160,72 @@ func TestDeleteWithStaleList(t *testing.T) {
 	}
 	if len(recs) != 1 || recs[0].ID != 10 {
 		t.Fatalf("after delete: expected only record 10, got %+v", recs)
+	}
+}
+
+// Linode refuses a null MX record next to other MX records, so it must be
+// added after the others are gone, and removed before others are added.
+func TestNullMXOrder(t *testing.T) {
+	dc := models.MustNewDomainConfig("example.com")
+	mx1 := dc.MustNewRecordConfig("@", 300, "MX", 10, "mx1.example.com.")
+	mx2 := dc.MustNewRecordConfig("@", 300, "MX", 20, "mx2.example.net.")
+	nullMX := dc.MustNewRecordConfig("@", 300, "MX", 0, ".")
+	a := dc.MustNewRecordConfig("mx1", 300, "A", "192.0.2.1")
+
+	tests := []struct {
+		name     string
+		existing []domainRecord
+		desired  models.Records
+		want     []string
+	}{
+		{
+			"three MX to null MX",
+			[]domainRecord{
+				{ID: 1, Type: "MX", Target: "mx1.example.net", Priority: 10, TTLSec: 300},
+				{ID: 2, Type: "MX", Target: "mx2.example.net", Priority: 20, TTLSec: 300},
+				{ID: 3, Type: "MX", Target: "mx3.example.net", Priority: 30, TTLSec: 300},
+			},
+			models.Records{nullMX},
+			[]string{"DELETE 2", "DELETE 3", "PUT 1"},
+		},
+		{
+			// The first MX points to a new A record, so its change comes last.
+			"null MX to two MX",
+			[]domainRecord{{ID: 1, Type: "MX", TTLSec: 300}},
+			models.Records{mx1, mx2, a},
+			[]string{"PUT 1", "POST records", "PUT 9", "POST records", "PUT 9"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var got []string
+			api := newTestProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = append(got, r.Method+" "+path.Base(r.URL.Path))
+				fmt.Fprint(w, `{"id":9}`)
+			}))
+			api.domainIndex = map[string]int{dc.Name: 1}
+
+			var existing models.Records
+			for i := range tt.existing {
+				rc, err := toRc(dc, &tt.existing[i])
+				if err != nil {
+					t.Fatal(err)
+				}
+				existing = append(existing, rc)
+			}
+			dc.Records = tt.desired
+			corrections, _, err := api.GetZoneRecordsCorrections(dc, existing)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range corrections {
+				if err := c.F(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("requests = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
