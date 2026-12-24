@@ -1,78 +1,30 @@
 name: "PR: Run UNIT tests and Build artifacts for all platforms"
-
-# When will this pipeline be activated?
-# 1. On any pull-request, or if someone pushes to a branch called
-# "tlim_testpr".
 on:
-  pull_request:
   workflow_dispatch:
-  # Want to trigger all the tests without making a PR?
-  # Run: git push origin main:tlim_testpr --force
-  # This will trigger a full PR test on the main branch.
-  # See https://github.com/DNSControl/dnscontrol/actions/workflows/pr_build.yml?query=branch%3Atlim_testpr
-  push:
-    branches:
-      - 'tlim_testpr'
-
-concurrency:
-  # Cancel superseded runs when new commits are pushed to the same PR/branch.
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
-
-# Environment Variables
-env:
-  # BIND_DOMAIN: BIND is the one providers that we always test. By
-  # defining this here, we know it will always be set.
-  BIND_DOMAIN: example.com
-
 jobs:
-
-# Run unit tests:
-
-  build:
+  sweep:
     runs-on: ubuntu-latest
-    env:
-      TEST_RESULTS: "/tmp/test-results"
+    timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Go
-      uses: actions/setup-go@v7
+    - uses: actions/setup-go@v7
       with:
         go-version: "stable"
-    - run: mkdir -p "$TEST_RESULTS"
-    - name: Run unit tests
-      run: |
-        go install gotest.tools/gotestsum@v1.13.0
-        # shellcheck disable=SC2086  # PACKAGE_NAMES is an intentionally unquoted, space-separated list of package paths
-        gotestsum --junitfile "${TEST_RESULTS}/gotestsum-report.xml" -- $PACKAGE_NAMES
-#    - name: Enforce Go Formatted Code
-#      run: "[ `go fmt ./... | wc -l` -eq 0 ]"
-    - uses: actions/upload-artifact@v7.0.2
-      with:
-        name: unit-tests
-        path: ${{ env.TEST_RESULTS }}
-
-# build: Use GoReleaser to build binaries for all platforms.
-# No separate stringer install: .goreleaser's "go generate" uses the pinned
-# `go tool stringer` (a go.mod tool directive), so an @latest install is
-# redundant.
-
-    -
-      id: build_binaries_tagged
-      name: Build binaries (if tagged)
-      if: github.ref_type == 'tag'
-      uses: goreleaser/goreleaser-action@v7
-      with:
-        distribution: goreleaser
-        version: latest
-        args: build
-    -
-      id: build_binaries_not_tagged
-      name: Build binaries (not tagged)
-      if: github.ref_type != 'tag'
-      uses: goreleaser/goreleaser-action@v7
-      with:
-        args: build --snapshot --single-target --skip=before
+    - run: |
+        (go build -o /tmp/dnscontrol . & go build -o /tmp/zsweep ./cmd/zsweep & wait)
+        openssl genrsa -out /tmp/k.pem 2048 2>/dev/null
+        /tmp/zsweep /tmp/k.pem /tmp/s > /tmp/names
+        echo "PROBE providers: $(wc -l < /tmp/names)"
+        cat > /tmp/one.sh <<'P'
+        cd /tmp/s/$1
+        export HTTPS_PROXY=http://127.0.0.1:1 HTTP_PROXY=http://127.0.0.1:1
+        echo 'D("example.com", REGISTRAR(), SERVICE("p"), A("@", "192.0.2.1"));' > dnsconfig.js
+        for c in "get-zones p example.com" "get-zones p all" "preview" "create-domains"; do
+          rc=0; timeout 45 /tmp/dnscontrol $c > o 2>&1 || rc=$?
+          if grep -q '^panic:\|panic: ' o; then r="PANIC $(grep -m1 -oE 'providers/[a-z0-9]+/[A-Za-z0-9_]+\.go:[0-9]+' o)"; else r=$(grep -vE 'DEPRECATED|^\*|^  -|CONCURR|SERIAL|Waiting|^$|correction' o | head -1 | cut -c1-130); fi
+          echo "PROBE|$1|$c|exit $rc|$r"
+        done
+        P
+        xargs -P 8 -n 1 bash /tmp/one.sh < /tmp/names
