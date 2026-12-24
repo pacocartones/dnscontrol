@@ -1,0 +1,40 @@
+# Fork-only proof, never sent upstream. scripts/fork_proof.py --kit go fills the @...@ and pushes this file alone to a new
+# branch of our fork, beside proof_kit.py (its docstring says what each part checks).
+name: pc-proof
+on:
+  push:
+    branches: ["pc/caza-149-dnsc-DN1-proof2"]
+permissions:
+  contents: read
+env:
+  KIT: go
+  BASE: "4ae6a72add535b308eb439e7c879bea09c3cb587"
+  RED: "5bb334fdd033be0de5baae218d444c7f44ccedc4"
+  GREEN: "6f940b27b219c01c75c511f056c4538e3a0c7511"
+  REVERT: "7aa28f3fe5fa0c85943d1cd27fef2265ded56ef4"
+  MUTATION: ""
+  SETUP: "go mod download"
+  RUNNER: "go test -v -count=1"
+  TEST: "-run TestAutoDNSSECCorrections ./providers/akamaiedgedns ./providers/hostingde"
+  REASON: "Disable AutoDnsSec|zoneUpdate off"
+  REPEAT: "10"
+  SUITE: "go test ./providers/akamaiedgedns ./providers/hostingde"
+  CASES: "cases.sh"
+jobs:
+  proof:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["alone", "suite-red", "suite-green", "cases"]
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: kit, persist-credentials: false}
+      - uses: actions/checkout@v7
+        with: {path: src, ref: "6f940b27b219c01c75c511f056c4538e3a0c7511", fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-go@v7
+        with: {go-version: "", go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - run: /usr/bin/python3 -X utf8 "$GITHUB_WORKSPACE/kit/proof_kit.py" "${{ matrix.part }}"
+        working-directory: src
