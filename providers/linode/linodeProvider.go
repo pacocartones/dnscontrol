@@ -162,8 +162,8 @@ func (api *linodeProvider) GetZoneRecordsCorrections(dc *models.DomainConfig, ex
 		return nil, 0, err
 	}
 
-	prefixedCorrections := make(map[*models.Correction]struct{})
-	postfixedCorrections := make(map[*models.Correction]struct{})
+	prefixedCorrections := make(map[int]struct{})
+	postfixedCorrections := make(map[int]struct{})
 
 	var corrections []*models.Correction
 	for _, change := range changes {
@@ -234,20 +234,20 @@ func (api *linodeProvider) GetZoneRecordsCorrections(dc *models.DomainConfig, ex
 		// MX record when an MX record is present. Therefore, we re-sort these specific changes so they always happen
 		// first/last.
 		if len(change.Old) > 0 && change.Old[0].Type == "MX" && change.Old[0].GetRDATA().String() == "0 ." {
-			prefixedCorrections[corrections[len(corrections)-1]] = struct{}{}
+			prefixedCorrections[len(corrections)-1] = struct{}{}
 		} else if len(change.New) > 0 && change.New[0].Type == "MX" && change.New[0].GetRDATA().String() == "0 ." {
-			postfixedCorrections[corrections[len(corrections)-1]] = struct{}{}
+			postfixedCorrections[len(corrections)-1] = struct{}{}
 		}
 	}
 
 	sort.SliceStable(corrections, func(i, j int) bool {
-		_, iPrefixed := prefixedCorrections[corrections[i]]
-		_, jPrefixed := prefixedCorrections[corrections[j]]
+		_, iPrefixed := prefixedCorrections[i]
+		_, jPrefixed := prefixedCorrections[j]
 		if iPrefixed != jPrefixed {
 			return iPrefixed
 		}
-		_, iPostfixed := postfixedCorrections[corrections[i]]
-		_, jPostfixed := postfixedCorrections[corrections[j]]
+		_, iPostfixed := postfixedCorrections[i]
+		_, jPostfixed := postfixedCorrections[j]
 		if iPostfixed != jPostfixed {
 			return jPostfixed
 		}
