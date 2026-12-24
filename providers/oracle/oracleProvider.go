@@ -122,8 +122,7 @@ func (o *oracleProvider) EnsureZoneExists(dc *models.DomainConfig) error {
 	if err == nil {
 		return nil
 	}
-	// RawResponse is nil if the request got no response.
-	if getResp.RawResponse == nil || getResp.RawResponse.StatusCode != http.StatusNotFound {
+	if getResp.RawResponse.StatusCode != http.StatusNotFound {
 		return err
 	}
 
