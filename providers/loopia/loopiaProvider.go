@@ -19,7 +19,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -299,17 +298,11 @@ func (c *APIClient) GetZoneRecordsCorrections(dc *models.DomainConfig, existingR
 		})
 	}
 
-	// Determine which subdomains become extinct. Delete them. A subdomain with
-	// a record that is neither desired nor deleted (IGNORE, NO_PURGE) stays.
-	remaining := dc.Records.GroupedByFQDN()
-	for _, rec := range existingRecords {
-		if !slices.ContainsFunc(dels, func(d diff2.Change) bool { return d.Old[0] == rec }) {
-			remaining[rec.NameFQDN] = append(remaining[rec.NameFQDN], rec)
-		}
-	}
+	// Determine which subdomains become extinct. Delete them.
+	desiredRecords := dc.Records.GroupedByFQDN()
 
 	for fqdn := range affectedLabels {
-		if len(remaining[fqdn]) == 0 {
+		if len(desiredRecords[fqdn]) == 0 {
 			msgs := strings.Join(msgsForLabel[fqdn], "\n")
 			msgs = "records affected by deletion of subdomain " + fqdn + "\n" + msgs
 			subdomain := dc.ToShort(fqdn + ".")
@@ -326,7 +319,7 @@ func (c *APIClient) GetZoneRecordsCorrections(dc *models.DomainConfig, existingR
 		existing := change.Old[0]
 		skip := false
 		for fqdn := range affectedLabels {
-			if len(remaining[fqdn]) == 0 {
+			if len(desiredRecords[fqdn]) == 0 {
 				subdomain := dc.ToShort(fqdn + ".")
 				if existing.NameFQDN == fqdn && existing.Name == subdomain {
 					// fmt.Printf("fqdn extinct wtf: %s\n", fqdn)
