@@ -1,0 +1,40 @@
+# Fork-only proof, never sent upstream. scripts/fork_proof.py --kit go fills the @...@ and pushes this file alone to a new
+# branch of our fork, beside proof_kit.py (its docstring says what each part checks).
+name: pc-proof
+on:
+  push:
+    branches: ["pc/r149b-dnsc-LR3-proof"]
+permissions:
+  contents: read
+env:
+  KIT: go
+  BASE: "f2f8a45df9a9e44e5bc42e544b7f0fa97ff86c3f"
+  RED: "8afdde765c65167b85c171c1335aa2d69554f794"
+  GREEN: "cd992ddb24b9bae17809ba2ff2fc99d43671f046"
+  REVERT: "cfd408739ba4df88ff8df1799176c9c54b23c52b"
+  MUTATION: ""
+  SETUP: "go mod download"
+  RUNNER: "go test -v -count=1"
+  TEST: "-run 'TestListingsReturnRateLimitFault' ./providers/loopia"
+  REASON: "An error is expected but got nil"
+  REPEAT: "10"
+  SUITE: "go test ./..."
+  CASES: "cases.sh"
+jobs:
+  proof:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["alone", "suite-red", "suite-green", "cases"]
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: kit, persist-credentials: false}
+      - uses: actions/checkout@v7
+        with: {path: src, ref: "cd992ddb24b9bae17809ba2ff2fc99d43671f046", fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-go@v7
+        with: {go-version: "", go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - run: /usr/bin/python3 -X utf8 "$GITHUB_WORKSPACE/kit/proof_kit.py" "${{ matrix.part }}"
+        working-directory: src
