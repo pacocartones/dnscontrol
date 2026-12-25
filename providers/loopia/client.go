@@ -393,7 +393,8 @@ func (c *APIClient) rpcCall(call *methodCall, resp response) error {
 	if resp.faultCode() == 429 {
 		fmt.Printf("XMLresp: %+v\n", resp)
 		c.requestRateLimiter.handleRateLimitedRequest()
-	} else if resp.faultCode() != 0 {
+	}
+	if resp.faultCode() != 0 {
 		return rpcError{
 			faultCode:   resp.faultCode(),
 			faultString: strings.TrimSpace(resp.faultString()),
@@ -534,7 +535,7 @@ func (requestRateLimiter *requestRateLimiter) handleRateLimitedRequest() {
 	case "second":
 		message = fmt.Sprintf(message, "Second", "Minute")
 	}
-	fmt.Print(message)
+	fmt.Println(message)
 }
 
 func (requestRateLimiter *requestRateLimiter) handleResponse(resp http.Response) {
