@@ -1,10 +1,15 @@
 package joker
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/DNSControl/dnscontrol/v5/models"
+	"github.com/DNSControl/dnscontrol/v5/pkg/printer"
 )
 
 func TestParseZoneLine(t *testing.T) {
@@ -511,6 +516,222 @@ mail CNAME 0 example.com. 300`,
 			}
 			if tt.validate != nil {
 				tt.validate(t, records)
+			}
+		})
+	}
+}
+
+// TestPushKeepsUnmanagedLines reads a zone, compares it with the desired records, and
+// checks the zone that is sent back.
+func TestPushKeepsUnmanagedLines(t *testing.T) {
+	const unmanaged = `$dyndns=yes:user:secret
+blog URL 0 http://example.net/ 60
+shop FRAME 0 http://example.net/ 60 0 0 "" "" "My shop" ""
+info MAILFW 0 me@example.net 60 0 0 1
+home DYNA 0 192.0.2.7 300
+_443._tcp TLSA 0 "3 1 1 aabb" 300`
+
+	type want struct {
+		zone     string   // What is sent.
+		deleted  []string // What the correction announces for the unmanaged lines.
+		warnings int
+	}
+	tests := []struct {
+		name    string
+		zone    string
+		desired [][2]string // Label and type; the values don't matter here.
+		want    want
+	}{
+		{
+			name:    "a new record elsewhere",
+			zone:    "# a comment\n\nwww A 0 192.0.2.1 300\n" + unmanaged,
+			desired: [][2]string{{"www", "A"}, {"new", "A"}},
+			want:    want{zone: unmanaged + "\nwww A 0 192.0.2.1 300\nnew A 0 192.0.2.1 300"},
+		},
+		{
+			name:    "the last managed record is removed",
+			zone:    "www A 0 192.0.2.1 300\n" + unmanaged,
+			desired: nil,
+			want:    want{zone: unmanaged},
+		},
+		{
+			name:    "a line that can't be converted",
+			zone:    "www A 0 192.0.2.1 300\nbad A 0 none 300\nshort A\njunk",
+			desired: [][2]string{{"new", "A"}},
+			want:    want{zone: "bad A 0 none 300\nshort A\njunk\nnew A 0 192.0.2.1 300", warnings: 3},
+		},
+		{
+			name:    "a record replaces a line of its type that can't be converted",
+			zone:    "bad A 0 none 300",
+			desired: [][2]string{{"bad", "A"}},
+			want:    want{zone: "bad A 0 192.0.2.1 300", deleted: []string{"- DELETE bad A 0 none 300 (replaced by A)"}, warnings: 1},
+		},
+		{
+			name:    "an address replaces a forward and a dynamic address",
+			zone:    "www A 0 192.0.2.1 300\nblog TXT 0 \"text\" 300\nBlog URL 0 http://example.net/ 60\nhome DYNA 0 192.0.2.7 300",
+			desired: [][2]string{{"www", "A"}, {"blog", "TXT"}, {"blog", "A"}, {"home", "A"}},
+			want: want{
+				zone:    "www A 0 192.0.2.1 300\nblog TXT 0 \"text\" 300\nblog A 0 192.0.2.1 300\nhome A 0 192.0.2.1 300",
+				deleted: []string{"- DELETE Blog URL 0 http://example.net/ 60 (replaced by A)", "- DELETE home DYNA 0 192.0.2.7 300 (replaced by A)"},
+			},
+		},
+		{
+			name:    "an IPv6 address replaces a frame, an alias and a dynamic IPv6 address",
+			zone:    "shop FRAME 0 http://example.net/ 60\n@ ALIAS 0 example.net. 300\nhome DYNAAAA 0 2001:db8::7 300",
+			desired: [][2]string{{"shop", "AAAA"}, {"@", "AAAA"}, {"home", "AAAA"}},
+			want: want{
+				zone: "shop AAAA 0 2001:db8::1 300\n@ AAAA 0 2001:db8::1 300\nhome AAAA 0 2001:db8::1 300",
+				deleted: []string{
+					"- DELETE shop FRAME 0 http://example.net/ 60 (replaced by AAAA)",
+					"- DELETE @ ALIAS 0 example.net. 300 (replaced by AAAA)",
+					"- DELETE home DYNAAAA 0 2001:db8::7 300 (replaced by AAAA)",
+				},
+			},
+		},
+		{
+			name:    "a CNAME and a delegation replace what is at the name",
+			zone:    "home DYNA 0 192.0.2.7 300\nshop URL 0 http://example.net/ 60\nshop A 0 192.0.2.1 300",
+			desired: [][2]string{{"home", "CNAME"}, {"shop", "NS"}},
+			want: want{
+				zone: "home CNAME 0 target.example.net. 300\nshop NS 0 ns1.example.net. 300",
+				deleted: []string{
+					"- DELETE home DYNA 0 192.0.2.7 300 (replaced by CNAME)",
+					"- DELETE shop URL 0 http://example.net/ 60 (replaced by NS)",
+				},
+			},
+		},
+		{
+			name:    "the other address family shares the name with a dynamic address",
+			zone:    "home DYNA 0 192.0.2.7 300",
+			desired: [][2]string{{"home", "AAAA"}},
+			want:    want{zone: "home DYNA 0 192.0.2.7 300\nhome AAAA 0 2001:db8::1 300"},
+		},
+		{
+			name:    "a CNAME replaces a forward, not a mailbox",
+			zone:    "info URL 0 http://example.net/ 60\ninfo MAILFW 0 me@example.net 60 0 0 1",
+			desired: [][2]string{{"info", "CNAME"}},
+			want: want{
+				zone:    "info MAILFW 0 me@example.net 60 0 0 1\ninfo CNAME 0 target.example.net. 300",
+				deleted: []string{"- DELETE info URL 0 http://example.net/ 60 (replaced by CNAME)"},
+			},
+		},
+		{
+			name:    "the first MX of the domain replaces the mail forwards",
+			zone:    "info MAILFW 0 me@example.net 60 0 0 1\n* MAILFW 0 all@example.net 60 0 0 1",
+			desired: [][2]string{{"@", "MX"}},
+			want: want{
+				zone: "@ MX 10 mail.example.net. 300",
+				deleted: []string{
+					"- DELETE info MAILFW 0 me@example.net 60 0 0 1 (replaced by MX)",
+					"- DELETE * MAILFW 0 all@example.net 60 0 0 1 (replaced by MX)",
+				},
+			},
+		},
+		{
+			name:    "an MX of another name, and other records of the domain, leave the mail forwards",
+			zone:    "info MAILFW 0 me@example.net 60 0 0 1",
+			desired: [][2]string{{"info", "MX"}, {"info", "NS"}, {"@", "A"}},
+			want:    want{zone: "info MAILFW 0 me@example.net 60 0 0 1\ninfo MX 10 mail.example.net. 300\ninfo NS 0 ns1.example.net. 300\n@ A 0 192.0.2.1 300"},
+		},
+		{
+			name:    "an MX that already shares the domain with a mail forward",
+			zone:    "info MAILFW 0 me@example.net 60 0 0 1\n@ MX 10 mail.example.net. 300",
+			desired: [][2]string{{"@", "MX"}, {"new", "A"}},
+			want:    want{zone: "info MAILFW 0 me@example.net 60 0 0 1\n@ MX 10 mail.example.net. 300\nnew A 0 192.0.2.1 300"},
+		},
+		{
+			name:    "a TXT shares the name with a forward",
+			zone:    "@ URL 0 http://example.net/ 60",
+			desired: [][2]string{{"@", "TXT"}},
+			want:    want{zone: "@ URL 0 http://example.net/ 60\n@ TXT 0 \"text\" 300"},
+		},
+		{
+			name:    "the nameservers of the zone share the name with a forward",
+			zone:    "@ URL 0 http://example.net/ 60",
+			desired: [][2]string{{"@", "NS"}},
+			want:    want{zone: "@ URL 0 http://example.net/ 60\n@ NS 0 ns1.example.net. 300"},
+		},
+		{
+			name:    "a record that already shares the name with a line",
+			zone:    "@ URL 0 http://example.net/ 60\n@ A 0 192.0.2.1 300",
+			desired: [][2]string{{"@", "A"}, {"@", "AAAA"}},
+			want:    want{zone: "@ URL 0 http://example.net/ 60\n@ A 0 192.0.2.1 300\n@ AAAA 0 2001:db8::1 300"},
+		},
+	}
+	values := map[string][]any{
+		"A": {"192.0.2.1"}, "AAAA": {"2001:db8::1"}, "CNAME": {"target.example.net."},
+		"MX": {10, "mail.example.net."}, "NS": {"ns1.example.net."}, "TXT": {"text"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sent := ""
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/dns-zone-put" {
+					sent = r.FormValue("zone")
+				}
+				zone := tt.zone
+				if r.FormValue("domain") != "example.com" {
+					zone = "other URL 0 http://example.net/ 60"
+				}
+				fmt.Fprintf(w, "Status-Code: 0\n\n%s\n", zone)
+			}))
+			defer server.Close()
+			api := &jokerProvider{apiURL: server.URL + "/", httpClient: server.Client()}
+
+			var printed strings.Builder
+			oldWriter := printer.DefaultPrinter.Writer
+			printer.DefaultPrinter.Writer = &printed
+			defer func() { printer.DefaultPrinter.Writer = oldWriter }()
+
+			dc, err := models.NewDomainConfig("example.com")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range tt.desired {
+				rc, err := dc.NewRecordConfig(d[0], 300, d[1], values[d[1]]...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				dc.Records = append(dc.Records, rc)
+			}
+
+			existing, err := api.GetZoneRecords(dc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := models.NewDomainConfig("example.org")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := api.GetZoneRecords(other); err != nil { // Its lines must not go to example.com.
+				t.Fatal(err)
+			}
+			corrections, _, err := api.GetZoneRecordsCorrections(dc, existing)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(corrections) != 1 {
+				t.Fatalf("got %d corrections, want 1", len(corrections))
+			}
+			if err := corrections[0].F(); err != nil {
+				t.Fatal(err)
+			}
+
+			if sent != tt.want.zone {
+				t.Errorf("sent zone:\n%s\nwant:\n%s", sent, tt.want.zone)
+			}
+			if out := printed.String(); strings.Count(out, "WARNING") != tt.want.warnings || strings.Contains(out, "secret") {
+				t.Errorf("printed %q, want %d warnings and no password", out, tt.want.warnings)
+			}
+			var deleted []string
+			for msg := range strings.Lines(corrections[0].Msg) {
+				if strings.Contains(msg, "(replaced by ") {
+					deleted = append(deleted, strings.TrimSpace(msg))
+				}
+			}
+			if !reflect.DeepEqual(deleted, tt.want.deleted) {
+				t.Errorf("deleted = %q, want %q", deleted, tt.want.deleted)
 			}
 		})
 	}
