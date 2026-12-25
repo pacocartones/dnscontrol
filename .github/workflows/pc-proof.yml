@@ -1,0 +1,40 @@
+# Fork-only proof, never sent upstream. scripts/fork_proof.py --kit go fills the @...@ and pushes this file alone to a new
+# branch of our fork, beside proof_kit.py (its docstring says what each part checks).
+name: pc-proof
+on:
+  push:
+    branches: ["pc/review-150-dnsc-JK1-proof"]
+permissions:
+  contents: read
+env:
+  KIT: go
+  BASE: "4ae6a72add535b308eb439e7c879bea09c3cb587"
+  RED: "e5bbdbabeec9a785b6a63872901721c44705bc76"
+  GREEN: "eba42266b4171e6ba3cb995bbc213de1a93ae86a"
+  REVERT: "3e43ca6276e5074cccf17c4711ee422410788920"
+  MUTATION: ""
+  SETUP: "go mod download"
+  RUNNER: "go test -v -count=1"
+  TEST: "-run TestPushKeepsUnmanagedLines ./providers/joker"
+  REASON: "sent zone:"
+  REPEAT: "10"
+  SUITE: "go test ./..."
+  CASES: "cases.sh"
+jobs:
+  proof:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["alone", "suite-red", "suite-green", "cases"]
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: kit, persist-credentials: false}
+      - uses: actions/checkout@v7
+        with: {path: src, ref: "eba42266b4171e6ba3cb995bbc213de1a93ae86a", fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-go@v7
+        with: {go-version: "", go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - run: /usr/bin/python3 -X utf8 "$GITHUB_WORKSPACE/kit/proof_kit.py" "${{ matrix.part }}"
+        working-directory: src
