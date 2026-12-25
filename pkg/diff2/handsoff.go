@@ -7,7 +7,6 @@ package diff2
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/DNSControl/dnscontrol/v5/models"
@@ -178,12 +177,7 @@ func handsoff(
 	// Add the ignored/foreign items to the desired list so they are not deleted:
 	desired = append(desired, ignorable...)
 	desired = append(desired, foreign...)
-	for _, r := range externalDNSIgnored {
-		// IGNORE*() or NO_PURGE may have added it already.
-		if !slices.Contains(ignorable, r) && !slices.Contains(foreign, r) {
-			desired = append(desired, r)
-		}
-	}
+	desired = append(desired, externalDNSIgnored...)
 	return desired, msgs, nil
 }
 

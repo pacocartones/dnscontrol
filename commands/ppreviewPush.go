@@ -864,13 +864,11 @@ func generateZoneCorrections(zone *models.DomainConfig, provider *models.DNSProv
 }
 
 // determineNameservers sets the zone's nameservers from the given providers and
-// adds the corresponding NS records to the zone. If a provider can't list its
-// nameservers, the NS records that are already at the apex are left alone.
+// adds the corresponding NS records to the zone.
 func determineNameservers(zone *models.DomainConfig, providers []*models.DNSProviderInstance) ([]*models.Correction, error) {
 	nsList, err := nameservers.DetermineNameserversForProviders(zone, providers, true)
 	if err != nil {
-		zone.Unmanaged = append(zone.Unmanaged, &models.UnmanagedConfig{LabelPattern: "@", RTypePattern: "NS"})
-		return msg(fmt.Sprintf("DetermineNS: zone %q, its apex NS records are left as they are; Error: %s", zone.Name, err)), err
+		return msg(fmt.Sprintf("DetermineNS: zone %q; Error: %s", zone.Name, err)), err
 	}
 	zone.Nameservers = nsList
 	nameservers.AddNSRecords(zone)
