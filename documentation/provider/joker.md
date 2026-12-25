@@ -61,8 +61,14 @@ END);
 
 - The provider uses Joker's DMAPI (Domain Management API)
 - Authentication uses session-based tokens that expire after inactivity
-- Zone updates replace the entire zone content
+- Zone updates replace the entire zone content. See below for the records that are sent back unchanged
 - The provider supports both username/password and API key authentication
+
+## Records the provider leaves alone
+
+A Joker.com zone can also have lines that DNSControl does not manage: URL and mail forwards (`URL`, `FRAME`, `MAILFW`), dynamic DNS (`DYNA`, `DYNAAAA`, `$dyndns`) and any other type that is not in the list below. They are not shown in `preview` or `get-zones`, and every push sends them back unchanged. Manage them on the Joker.com website. A line that DNSControl can't read is also sent back, with a warning.
+
+A line is replaced, and `preview` shows a `DELETE` for it, when `dnsconfig.js` adds a record that can't stay beside it: a `CNAME` or an `NS` of the same name, the first `A` or `AAAA` at the name of a `URL`, `FRAME` or `ALIAS`, or an `A` at the name of a `DYNA` (`AAAA` for `DYNAAAA`). The first `MX` of the domain replaces its mail forwards, as on the Joker.com website; no other record does. A line that can't be read is also replaced by the first record of its type and name.
 
 ## Supported Record Types
 
