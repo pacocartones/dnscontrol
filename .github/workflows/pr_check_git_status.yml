@@ -1,5 +1,6 @@
 name: "PR: Check git status"
 on:
+  workflow_dispatch:
   push:
     branches:
       - "tlim_testpr"
