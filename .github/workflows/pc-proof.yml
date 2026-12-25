@@ -1,0 +1,40 @@
+# Fork-only proof, never sent upstream. scripts/fork_proof.py --kit go fills the @...@ and pushes this file alone to a new
+# branch of our fork, beside proof_kit.py (its docstring says what each part checks).
+name: pc-proof
+on:
+  push:
+    branches: ["pc/r149b-dnsc-LR1-proof"]
+permissions:
+  contents: read
+env:
+  KIT: go
+  BASE: "4ae6a72add535b308eb439e7c879bea09c3cb587"
+  RED: "9c4d58b7c1b11a15fd6f47023cf0f27f1e14bd87"
+  GREEN: "f2f8a45df9a9e44e5bc42e544b7f0fa97ff86c3f"
+  REVERT: "6608aeb4146520162ac2c4e10425de3b2d8f1048"
+  MUTATION: ""
+  SETUP: "go mod download"
+  RUNNER: "go test -v -count=1"
+  TEST: "-run 'Test_oneZone|Test_ignore_external_dns|TestDeleteSubdomainOnlyWhenEmpty' ./commands ./pkg/diff2 ./providers/loopia"
+  REASON: "corrections = .*DELETE example.com NS|actual  *: .@ NS|deletion of subdomain"
+  REPEAT: "10"
+  SUITE: "go test ./..."
+  CASES: "cases.sh"
+jobs:
+  proof:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["alone", "suite-red", "suite-green", "cases"]
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: kit, persist-credentials: false}
+      - uses: actions/checkout@v7
+        with: {path: src, ref: "f2f8a45df9a9e44e5bc42e544b7f0fa97ff86c3f", fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-go@v7
+        with: {go-version: "", go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - run: /usr/bin/python3 -X utf8 "$GITHUB_WORKSPACE/kit/proof_kit.py" "${{ matrix.part }}"
+        working-directory: src
