@@ -3,12 +3,14 @@ package joker
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	dnsv2 "codeberg.org/miekg/dns"
 	"github.com/DNSControl/dnscontrol/v5/models"
 	"github.com/DNSControl/dnscontrol/v5/pkg/diff2"
+	"github.com/DNSControl/dnscontrol/v5/pkg/printer"
 )
 
 // GetZoneRecords gets the records of a zone and returns them in RecordConfig format.
@@ -77,9 +79,11 @@ func parseZoneLine(line string) []string {
 	return parts
 }
 
-// parseZoneRecords parses Joker zone format into RecordConfig format.
+// parseZoneRecords parses Joker zone format into RecordConfig format. The lines that it
+// can't convert (URL, MAILFW, DYNA, $dyndns, ...) go to api.kept, for updateZoneRecords.
 func (api *jokerProvider) parseZoneRecords(domain, zoneData string) (models.Records, error) {
 	var records models.Records
+	var kept []string
 	dc, err := models.NewDomainConfig(domain)
 	if err != nil {
 		return nil, err
@@ -88,13 +92,19 @@ func (api *jokerProvider) parseZoneRecords(domain, zoneData string) (models.Reco
 	lines := strings.SplitSeq(strings.TrimSpace(zoneData), "\n")
 	for line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "$") {
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 
 		// Parse the line while preserving quoted strings
 		parts := parseZoneLine(line)
+		if strings.HasPrefix(line, "$") {
+			kept = append(kept, line)
+			continue
+		}
 		if len(parts) < 4 {
+			printer.Warnf("JOKER: leaving a line of zone %s alone, it could not be read: %q\n", domain, line)
+			kept = append(kept, line)
 			continue
 		}
 
@@ -240,17 +250,57 @@ func (api *jokerProvider) parseZoneRecords(domain, zoneData string) (models.Reco
 				rc, err = dc.NewRecordConfig(label, ttl, recordType, order, preference, flags, service, regexp, target)
 			}
 		default:
-			// Skip unsupported record types
+			kept = append(kept, line)
 			continue
 		}
 		if err != nil || rc == nil {
+			printer.Warnf("JOKER: leaving a line of zone %s alone, it could not be read: %q\n", domain, line)
+			kept = append(kept, line)
 			continue
 		}
 
 		records = append(records, rc)
 	}
 
+	api.kept.Store(domain, kept)
 	return records, nil
+}
+
+// replacedBy returns the new record that takes the place of a kept line, or nil if the
+// line can stay. A line stays next to records that already share its name in the zone.
+func replacedBy(line string, existing, desired models.Records) *models.RecordConfig {
+	parts := parseZoneLine(line)
+	if len(parts) < 2 || strings.HasPrefix(line, "$") || parts[1] == "MAILFW" { // The label of MAILFW is a mailbox.
+		return nil
+	}
+	label, recordType := parts[0], parts[1]
+
+	find := func(records models.Records, types []string) *models.RecordConfig {
+		for _, rc := range records {
+			if strings.EqualFold(rc.Name, label) && slices.Contains(types, rc.Type) {
+				return rc
+			}
+		}
+		return nil
+	}
+
+	same := []string{recordType}
+	switch recordType {
+	case "URL", "FRAME", "ALIAS": // Joker sets the addresses of this name.
+		same = append(same, "A", "AAAA")
+	case "DYNA", "DYNAAAA":
+		same = append(same, strings.TrimPrefix(recordType, "DYN"))
+	}
+	groups := [][]string{same, {"CNAME"}}
+	if label != "@" {
+		groups = append(groups, []string{"NS"}) // A delegation.
+	}
+	for _, types := range groups {
+		if rc := find(desired, types); rc != nil && find(existing, types) == nil {
+			return rc
+		}
+	}
+	return nil
 }
 
 // fixTTLs enforces minimum TTL requirements for Joker provider.
@@ -279,21 +329,33 @@ func (api *jokerProvider) GetZoneRecordsCorrections(dc *models.DomainConfig, exi
 		return []*models.Correction{}, result.ActualChangeCount, nil
 	}
 
-	msg := fmt.Sprintf("Zone update for %s\n%s", dc.Name, strings.Join(result.Msgs, "\n"))
+	var kept []string
+	msgs := result.Msgs
+	stored, _ := api.kept.Load(dc.Name)
+	lines, _ := stored.([]string)
+	for _, line := range lines {
+		if rc := replacedBy(line, existingRecords, result.DesiredPlus); rc != nil {
+			msgs = append(msgs, fmt.Sprintf("- DELETE %s %s (replaced by %s)", rc.GetLabelFQDN(), parseZoneLine(line)[1], rc.Type))
+			continue
+		}
+		kept = append(kept, line)
+	}
+
+	msg := fmt.Sprintf("Zone update for %s\n%s", dc.Name, strings.Join(msgs, "\n"))
 
 	correction := &models.Correction{
 		Msg: msg,
 		F: func() error {
-			return api.updateZoneRecords(dc.Name, result.DesiredPlus)
+			return api.updateZoneRecords(dc.Name, result.DesiredPlus, kept)
 		},
 	}
 
 	return []*models.Correction{correction}, result.ActualChangeCount, nil
 }
 
-// updateZoneRecords replaces the entire zone with new records.
-func (api *jokerProvider) updateZoneRecords(domain string, records models.Records) error {
-	zoneData := api.recordsToZoneFormat(domain, records)
+// updateZoneRecords replaces the entire zone with the kept lines and new records.
+func (api *jokerProvider) updateZoneRecords(domain string, records models.Records, kept []string) error {
+	zoneData := strings.TrimSpace(strings.Join(kept, "\n") + "\n" + api.recordsToZoneFormat(domain, records))
 
 	// Joker API doesn't support empty zones (returns Status-Code: 2400)
 	// If the zone would be empty, we need to skip the update
