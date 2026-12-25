@@ -1,0 +1,40 @@
+# Fork-only proof, never sent upstream. scripts/fork_proof.py --kit go fills the @...@ and pushes this file alone to a new
+# branch of our fork, beside proof_kit.py (its docstring says what each part checks).
+name: pc-proof
+on:
+  push:
+    branches: ["pc/r149-dnsc-LR3-proof"]
+permissions:
+  contents: read
+env:
+  KIT: go
+  BASE: "0264a33baeee8014b4c0758a24551f3b82276329"
+  RED: "296b395e67bb7da0c3e91cad878ad04000879793"
+  GREEN: "1a96f96e52f32d29357a9d68713bd3bfa1128468"
+  REVERT: "49ddc0c427915628393b2376264808a3740d37fa"
+  MUTATION: ""
+  SETUP: "go mod download"
+  RUNNER: "go test -v -count=1"
+  TEST: "-run 'TestListingsReturnRateLimitFault|TestDeleteSubdomainOnlyWhenEmpty' ./providers/loopia"
+  REASON: "An error is expected but got nil|deletion of subdomain"
+  REPEAT: "10"
+  SUITE: "go test ./..."
+  CASES: "cases.sh"
+jobs:
+  proof:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["alone", "suite-red", "suite-green", "cases"]
+    steps:
+      - uses: actions/checkout@v7
+        with: {path: kit, persist-credentials: false}
+      - uses: actions/checkout@v7
+        with: {path: src, ref: "1a96f96e52f32d29357a9d68713bd3bfa1128468", fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-go@v7
+        with: {go-version: "", go-version-file: src/go.mod, cache-dependency-path: src/go.sum}
+      - run: /usr/bin/python3 -X utf8 "$GITHUB_WORKSPACE/kit/proof_kit.py" "${{ matrix.part }}"
+        working-directory: src
