@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/DNSControl/dnscontrol/v5/pkg/providers"
@@ -61,7 +60,6 @@ type jokerProvider struct {
 	apiKey     string
 	authSID    string
 	httpClient *http.Client
-	kept       sync.Map // By domain, the lines of the zone that this provider doesn't manage ([]string).
 }
 
 // Initialize initializes a fresh provider instance.
